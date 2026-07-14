@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PerfLab.Core.Contracts;
 using PerfLab.Core.Data;
 
@@ -11,6 +12,7 @@ public static class EventsEndpoints
         app.MapGet("/events", async (
             AppDbContext db,
             IDbContextFactory<TunedDbContext> tunedFactory,
+            NpgsqlDataSource rawDataSource,
             string? region,
             short? type,
             DateTime? from,
@@ -31,6 +33,11 @@ public static class EventsEndpoints
                 Size: size is > 0 and <= 500 ? size.Value : 50,
                 AfterCreated: ToUtc(afterCreated),
                 AfterId: afterId);
+
+            if (strategy?.Equals("v4", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return (IResult)new RawNpgsqlEventsResult(rawDataSource, query);
+            }
 
             // ?strategy= picks the implementation so the load test can A/B them over real HTTP.
             // baseline/v2 use the plain scoped context + OFFSET paging; v3 uses the pooled tuned
@@ -53,6 +60,22 @@ public static class EventsEndpoints
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         return await EventsRepository.GetKeysetSeekAsync(db, query, ct);
+    }
+
+    private sealed class RawNpgsqlEventsResult(
+        NpgsqlDataSource dataSource,
+        EventQuery query) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.ContentType = "application/json; charset=utf-8";
+            await EventsRepository.WriteRawNpgsqlKeysetJsonAsync(
+                dataSource,
+                query,
+                httpContext.Response.BodyWriter,
+                httpContext.RequestAborted);
+            await httpContext.Response.BodyWriter.FlushAsync(httpContext.RequestAborted);
+        }
     }
 
     // timestamptz params must be UTC for Npgsql. Treat naive input as UTC, convert the rest.

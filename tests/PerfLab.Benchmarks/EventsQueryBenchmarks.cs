@@ -18,15 +18,19 @@ public class EventsQueryBenchmarks
 {
     private const string Region = "eu";
     private const short Type = 3;
-    private const int DeepOffset = 100_000;
+    private static readonly int DeepOffset =
+        int.TryParse(Environment.GetEnvironmentVariable("PERFLAB_DEEP_OFFSET"), out var offset)
+            ? offset
+            : 100_000;
 
     private PostgresFixture _fixture = null!;
     private DbContextOptions<AppDbContext> _options = null!;
     private DbContextOptions<TunedDbContext> _tunedOptions = null!;
+    private NpgsqlDataSource _rawDataSource = null!;
     private DateTime _cursorCreated;
     private long _cursorId;
 
-    [Params(200)]
+    [Params(300)]
     public int PageSize { get; set; }
 
     private int DeepPage => DeepOffset / PageSize + 1;
@@ -46,6 +50,14 @@ public class EventsQueryBenchmarks
         _tunedOptions = new DbContextOptionsBuilder<TunedDbContext>()
             .UseNpgsql(tuned)
             .Options;
+        var raw = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+        {
+            MinPoolSize = 10,
+            MaxAutoPrepare = 128,
+            AutoPrepareMinUsages = 1,
+            NoResetOnClose = true
+        }.ConnectionString;
+        _rawDataSource = NpgsqlDataSource.Create(raw);
 
         // Resolve the keyset cursor sitting at the deep offset, so v3 seeks to the same page the
         // OFFSET paths scan to.
@@ -53,7 +65,11 @@ public class EventsQueryBenchmarks
     }
 
     [GlobalCleanup]
-    public void Cleanup() => _fixture.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    public void Cleanup()
+    {
+        _rawDataSource.Dispose();
+        _fixture.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
 
     [Benchmark(Baseline = true)]
     public async Task<int> Baseline_FullEntity_Offset()
@@ -80,6 +96,15 @@ public class EventsQueryBenchmarks
         var query = new EventQuery(Region, Type, From: null, To: null, Size: PageSize,
             AfterCreated: _cursorCreated, AfterId: _cursorId);
         IReadOnlyList<EventDto> result = await EventsRepository.GetKeysetSeekAsync(db, query);
+        return result.Count;
+    }
+
+    [Benchmark]
+    public async Task<int> V4_RawNpgsql_DataReader()
+    {
+        var query = new EventQuery(Region, Type, From: null, To: null, Size: PageSize,
+            AfterCreated: _cursorCreated, AfterId: _cursorId);
+        IReadOnlyList<EventDto> result = await EventsRepository.GetRawNpgsqlKeysetAsync(_rawDataSource, query);
         return result.Count;
     }
 

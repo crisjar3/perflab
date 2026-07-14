@@ -4,9 +4,11 @@ The comparison that matters here is the **endpoint under concurrent HTTP load** 
 real client hits, every time. Timing an isolated query is synthetic; this measures the whole request
 path (Kestrel-less TestServer + JSON + EF Core + Postgres) the way traffic actually exercises it.
 
-Each optimization is a **strategy** the endpoint can serve (`/events?strategy=...`). The load test
-runs every strategy **sequentially** against the same seeded 10M-row Postgres and prints one
-comparison table, plus a `.txt` + `.html` report per strategy.
+Each optimization is a **strategy** the endpoint can serve (`/events?strategy=...`). By default the
+load test runs every strategy sequentially and prints one comparison table. `--parallel N` can run
+up to N strategies concurrently for exploratory runs; each still receives a dedicated API,
+Postgres, network, and cloned DB volume. Keep `--parallel 1` for official comparisons because
+parallel strategies contend for host CPU and I/O.
 
 ---
 

@@ -11,6 +11,14 @@
 -- smaller number for fast smoke runs (env var PERFLAB_SEED_ROWS). event_tags derives from events, so
 -- it scales automatically. docker-compose uses the full 40M as written.
 
+-- Compose waits for this marker instead of pg_isready. The PostgreSQL entrypoint starts a temporary
+-- server while initialization scripts run, so pg_isready alone can report healthy before seeding is
+-- complete and let the API start against a partial schema.
+CREATE TABLE IF NOT EXISTS perflab_seed_state (
+    schema_version int PRIMARY KEY,
+    completed_at   timestamptz NOT NULL
+);
+
 -- ---------- dimension tables (the "one" side) ----------
 CREATE TABLE IF NOT EXISTS users (
     id          bigint  PRIMARY KEY,
@@ -146,3 +154,8 @@ CREATE INDEX IF NOT EXISTS ix_events_region_type_created
     INCLUDE (user_id, campaign_id, device_id, amount);
 
 ANALYZE events;
+
+INSERT INTO perflab_seed_state (schema_version, completed_at)
+VALUES (2, clock_timestamp())
+ON CONFLICT (schema_version) DO UPDATE
+SET completed_at = EXCLUDED.completed_at;

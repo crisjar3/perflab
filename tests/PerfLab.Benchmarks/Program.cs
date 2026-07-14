@@ -22,7 +22,17 @@ var cases = new (string Name, Func<Task<int>> Run)[]
     ("baseline", bench.Baseline_FullEntity_Offset),
     ("v2", bench.V2_NoTracking_Projection_Offset),
     ("v3", bench.V3_KeysetSeek_Prepared),
+    ("v4", bench.V4_RawNpgsql_DataReader),
 };
+
+var requestedCases = Environment.GetEnvironmentVariable("PERFLAB_BENCH_CASES");
+if (!string.IsNullOrWhiteSpace(requestedCases))
+{
+    var requested = requestedCases
+        .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    cases = cases.Where(c => requested.Contains(c.Name)).ToArray();
+}
 
 var results = new List<(string Name, double MeanMs, double MedianMs, double AllocKb, int Rows)>();
 

@@ -12,14 +12,16 @@ services:
     volumes:
       # Seed runs once, on first volume creation, before the DB accepts TCP connections.
       - ./db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
-      - pgdata:/var/lib/postgresql/data
+      # Version the volume with the schema. This prevents Compose from silently reusing an older,
+      # incompatible PerfLab database when seed.sql changes.
+      - pgdata_v2:/var/lib/postgresql/data
     healthcheck:
       # The 40M-row seed + N:M join + FK validation runs before Postgres accepts TCP; it can take
       # several minutes. retries*interval must cover it or the API gives up waiting.
-      test: ["CMD-SHELL", "pg_isready -U perflab -d perflab"]
+      test: ["CMD-SHELL", "psql -U perflab -d perflab -tAc \"SELECT count(*) = 1 FROM perflab_seed_state WHERE schema_version = 2\" 2>/dev/null | grep -qx t"]
       interval: 5s
       timeout: 5s
-      retries: 180
+      retries: 720
 
   api:
     build:
@@ -34,4 +36,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata_v2:
